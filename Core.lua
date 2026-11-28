@@ -865,6 +865,7 @@ function BF.Rank(mode, specIndex)
       end
     end
   end
+  BF.lastRank, BF.lastRankSpec, BF.lastRankClass = results, specName, cls   -- for the API (API.lua)
   BF.lastSets = evaluateSets(W, BF.lastAll)
   BF.inBestSet = {}
   for _, st in ipairs(BF.lastSets) do

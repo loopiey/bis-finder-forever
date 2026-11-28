@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- With Compendium installed: right-click an item to open its page in Compendium (where it drops, its chance, the
+  map), shift-right-click to add it to Compendium's Planner.
+- Compendium's item pages show where an item ranks for your talent tree and whether you planned it.
+- For addon authors: a small read-only API, `BiSFinderAPI` (version 1): `Rank(itemID)` and `PlanSlot(itemID)`.
+
 ## 1.3.0
 
 - New gear planner: see your whole set of gear with its stats and score. Click a slot to swap in another item and see

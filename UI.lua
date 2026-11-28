@@ -201,11 +201,15 @@ local function getRow(i)
     if self.srcText and self.srcText ~= "" then GameTooltip:AddLine(self.srcText, 0.8, 0.8, 0.8, true) end
     if self.hint then GameTooltip:AddLine(self.hint, 0.6, 0.8, 1, true)
     elseif not self.inPlan and BF.IsOwnClass() then GameTooltip:AddLine("Alt-click: try it in the gear planner", 0.6, 0.6, 0.6) end
+    if BF.HasCompendium() then
+      GameTooltip:AddLine("Right-click: open in Compendium. Shift-right-click: add to its Planner", 0.6, 0.6, 0.6)
+    end
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(self, mouse)
     if self.onClick and not IsModifierKeyDown() then self.onClick(self, mouse); return end
+    if self.id and mouse == "RightButton" and BF.CompendiumClick(self.id, IsShiftKeyDown()) then return end
     if not self.id or mouse ~= "LeftButton" then return end
     local _, link = (C_Item and C_Item.GetItemInfo or GetItemInfo)(self.id)
     if not link then return end

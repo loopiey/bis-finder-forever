@@ -21,6 +21,7 @@ Data\Sources.lua
 Data\Details.lua
 Core.lua
 Gear.lua
+API.lua
 UI.lua
 Minimap.lua
 Main.lua
