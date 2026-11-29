@@ -21,8 +21,8 @@ Install it from **CurseForge**, or download `BiSFinder-x.y.z.zip` from the **Rel
   Move the steps around if you want to do them in another order.
 - **Gear planner:** swap items in and out and see your stats and score change. *Best from my items* finds the best
   set from what you have.
-- **With Compendium:** right-click an item to open it in Compendium, shift-right-click to add it to Compendium's
-  Planner. Compendium's item pages show where the item ranks for you.
+- **With Tome of Forever (TOF):** right-click an item to open it in TOF, shift-right-click to add it to TOF's
+  Planner. TOF's item pages show where the item ranks for you.
 
 The first time you open it, it reads the items from the game. This takes a few minutes.
 

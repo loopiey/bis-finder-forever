@@ -1,4 +1,4 @@
--- BiSFinder's public API for other addons (Compendium shows it on item pages). Global BiSFinderAPI, read-only.
+-- BiSFinder's public API for other addons (Tome of Forever shows it on item pages). Global BiSFinderAPI, read-only.
 -- version 1: Rank(itemID), PlanSlot(itemID). New functions keep the number; changed behavior raises it.
 local ADDON, BF = ...
 
@@ -45,26 +45,27 @@ function API.PlanSlot(itemID)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- Compendium, when installed: right-click an item to open its page there, shift-right-click to add it to its Planner
+-- Tome of Forever (TOF), when installed: right-click an item to open its page there, shift-right-click to add it to its
+-- Planner
 ---------------------------------------------------------------------------------------------------------------------
-local function compendium()
-  local c = _G.Compendium
+local function tof()
+  local c = _G.TomeOfForever
   local api = type(c) == "table" and c.API
   if type(api) ~= "table" or (tonumber(api.version) or 0) < 1 then return nil end
   if api.IsReady and not api.IsReady() then return nil end
   return api
 end
 
-function BF.HasCompendium() return compendium() ~= nil end
+function BF.HasTOF() return tof() ~= nil end
 
--- true when Compendium took the click
-function BF.CompendiumClick(itemID, addToPlanner)
-  local api = compendium()
+-- true when TOF took the click
+function BF.TOFClick(itemID, addToPlanner)
+  local api = tof()
   if not api or type(itemID) ~= "number" then return false end
   if addToPlanner then
     if api.AddGoal(itemID, 1) then
       local _, link = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(itemID)
-      BF.say((link or ("item " .. itemID)) .. " added to Compendium's Planner.")
+      BF.say((link or ("item " .. itemID)) .. " added to TOF's Planner.")
     end
   else
     api.OpenItem(itemID)
