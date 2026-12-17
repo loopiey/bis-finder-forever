@@ -60,7 +60,8 @@ for _, s in ipairs(BF.SLOTS) do for loc in pairs(s.locs) do ALL_LOCS[loc] = true
 ---------------------------------------------------------------------------------------------------------------------
 local db, cdb
 -- classic = old drops whose loot tables may have changed, unknown = no known source: both off to start
-local DEFAULT_FILTERS = { dungeon = true, raid = true, quest = true, rep = true, crafted = true, vendor = true, bislist = true, pvp = true, classic = false, unknown = false }
+local DEFAULT_FILTERS = { dungeon = true, raid = true, quest = true, rep = true, crafted = true, vendor = true, bislist = true, pvp = true,
+  ah = true, classic = false, unknown = false }
 
 local function clientBuild()
   local _, build = GetBuildInfo()
@@ -76,6 +77,10 @@ function BF.InitDB()
   db.items, db.missing = db.items or {}, db.missing or {}
   if (db.scanVersion or 1) < 2 then db.missing, db.scanVersion = {}, 2 end
   if db.scanVersion < 3 then db.items, db.missing, db.scanVersion = {}, {}, 3 end   -- 1.5: items now carry their set
+  if db.scanVersion < 4 or db.statOrder ~= BF.STAT_ORDER_SIG then   -- 1.5: random suffix items carry their suffixes
+    for id in pairs(BF.RANDOM or {}) do db.items[id] = nil end
+    db.scanVersion, db.statOrder = 4, BF.STAT_ORDER_SIG
+  end
   db.sets = db.sets or {}
   BiSFinderCharDB = type(BiSFinderCharDB) == "table" and BiSFinderCharDB or {}
   cdb = BiSFinderCharDB
@@ -264,29 +269,34 @@ local function speedBonus(W, dpsValue, slot, rec)
   return dpsValue * pct / 100 * (math.min(math.max(rec.sp, k[2]), k[3]) - k[1])
 end
 
+-- what one stat adds to the score
+local function statValue(W, k, v, slot, isWand)
+  local s = KEYS[k]
+  if not (s and type(v) == "number") then return 0 end
+  local wk = s
+  if s == "dps" then
+    if slot == 17 and W.dpsoh then wk = "dpsoh"
+    elseif (slot == 16 or slot == 17) and W.dpsmelee then wk = "dpsmelee"
+    elseif isWand and W.dpswand then wk = "dpswand" end
+  end
+  local w = W[wk] or 0
+  if s == "hit" or s == "shit" then w = math.max(W.hit or 0, W.shit or 0)
+  elseif s == "crit" or s == "scrit" then w = math.max(W.crit or 0, W.scrit or 0) end
+  if k == "ITEM_MOD_SPELL_POWER_SHORT" then w = math.max(w, W.heal or 0) end
+  if w <= 0 then return 0 end
+  local val = RATING[s] and v / RATING[s] or v
+  if slot == 17 and s == "dps" and wk ~= "dpsoh" then val = val * 0.5 end
+  return val * w
+end
+BF.StatValue = statValue
+
 function BF.Score(W, stats, slot, rec)
   local total, dpsValue = 0, 0
   local isWand = rec and rec.c == 2 and rec.sc == 19
   for k, v in pairs(stats) do
-    local s = KEYS[k]
-    if s and type(v) == "number" then
-      local wk = s
-      if s == "dps" then
-        if slot == 17 and W.dpsoh then wk = "dpsoh"
-        elseif (slot == 16 or slot == 17) and W.dpsmelee then wk = "dpsmelee"
-        elseif isWand and W.dpswand then wk = "dpswand" end
-      end
-      local w = W[wk] or 0
-      if s == "hit" or s == "shit" then w = math.max(W.hit or 0, W.shit or 0)
-      elseif s == "crit" or s == "scrit" then w = math.max(W.crit or 0, W.scrit or 0) end
-      if k == "ITEM_MOD_SPELL_POWER_SHORT" then w = math.max(w, W.heal or 0) end
-      if w > 0 then
-        local val = RATING[s] and v / RATING[s] or v
-        if slot == 17 and s == "dps" and wk ~= "dpsoh" then val = val * 0.5 end
-        total = total + val * w
-        if s == "dps" then dpsValue = dpsValue + val * w end
-      end
-    end
+    local x = statValue(W, k, v, slot, isWand)
+    total = total + x
+    if KEYS[k] == "dps" then dpsValue = dpsValue + x end
   end
   if rec and rec.sp then
     local wsp = (slot == 16 and W.speed) or (slot == 17 and W.speedoh) or 0
@@ -358,7 +368,7 @@ local function evaluateSets(W, all)
   local bySet = {}
   for slotKey, list in pairs(all) do
     for id, sc in pairs(list) do
-      local rec = db.items[id]
+      local rec = BF.Rec(id)
       if rec and rec.set then
         local e = bySet[rec.set] or {}; bySet[rec.set] = e
         if not e[slotKey] or e[slotKey].score < sc then e[slotKey] = { id = id, score = sc } end
@@ -373,7 +383,7 @@ local function evaluateSets(W, all)
       for slotKey, p in pairs(pieces) do
         local best = 0
         for oid, osc in pairs(all[slotKey]) do
-          local orec = db.items[oid]
+          local orec = BF.Rec(oid)
           if osc > best and not (orec and orec.set == setID) then best = osc end
         end
         deltas[#deltas + 1] = { slot = slotKey, id = p.id, d = p.score - best }
@@ -453,17 +463,164 @@ local function tooltipFacts(id, isWeapon, wantSet)
   return speed, classes, setName, bonuses
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- Random suffixes ("of the Monkey", Data/Suffixes.lua). An item with a suffix is keyed bonusID * 1000000 + itemID; the
+-- game works out its stats from a link with that bonus. The saved record of the plain item keeps every suffix's stats
+-- that differ from the plain item in rs[bonusID] = "statIndex=value,...", statIndex into STAT_ORDER.
+---------------------------------------------------------------------------------------------------------------------
+local SUFFIX_KEY = 1000000
+local STAT_ORDER, STAT_INDEX = {}, {}
+for k in pairs(KEYS) do STAT_ORDER[#STAT_ORDER + 1] = k end
+table.sort(STAT_ORDER)
+for i, k in ipairs(STAT_ORDER) do STAT_INDEX[k] = i end
+BF.STAT_ORDER_SIG = table.concat(STAT_ORDER, ",")
+
+function BF.BaseID(key) return key and key % SUFFIX_KEY end
+function BF.SuffixOf(key) return key and math.floor(key / SUFFIX_KEY) or 0 end
+function BF.SuffixKey(id, bonus) return bonus * SUFFIX_KEY + id end
+-- "item:..." string for a key; the game accepts it wherever it takes a link
+function BF.KeyLink(key)
+  local id, b = key % SUFFIX_KEY, math.floor(key / SUFFIX_KEY)
+  if b == 0 then return "item:" .. id end
+  return "item:" .. id .. string.rep(":", 12) .. "1:" .. b
+end
+-- the key of an item link: its suffix bonus when it has one the item can roll
+function BF.KeyFromLink(link)
+  local s = type(link) == "string" and link:match("item:([%-%d:]+)")
+  if not s then return nil end
+  local f = { strsplit(":", s) }
+  local id = tonumber(f[1])
+  if not id then return nil end
+  local n = tonumber(f[13]) or 0
+  if BF.RANDOM and BF.RANDOM[id] then
+    for k = 14, 13 + n do
+      local b = tonumber(f[k])
+      if b and BF.SUFFIX_NAME[b] then return b * SUFFIX_KEY + id end
+    end
+  end
+  return id
+end
+
+local function encodeStats(vs, base)
+  local parts = {}
+  for k, v in pairs(vs or {}) do
+    local i = STAT_INDEX[k]
+    if i and type(v) == "number" and base[k] ~= v then parts[#parts + 1] = i .. "=" .. v end
+  end
+  return #parts > 0 and table.concat(parts, ",") or nil
+end
+-- the stats of one suffix, asked from the game. nil while the game has not built that link yet.
+local function suffixStats(id, b, base)
+  local str = BF.KeyLink(b * SUFFIX_KEY + id)
+  local _, link = GetItemInfo(str)
+  if not link then return nil end
+  return encodeStats(GetItemStats and GetItemStats(link) or {}, base) or ""
+end
+
+local suffixWait = {}   -- [itemID] = GetTime() of the first try: suffixes the game is slow with are skipped after 5 s
+local function readSuffixes(id, s)
+  local grp = BF.RANDOM and BF.RANDOM[id] and BF.SUFFIX_GROUP[BF.RANDOM[id]]
+  if not grp then return nil, true end
+  local rs, missing = {}, false
+  for _, b in ipairs(grp) do
+    local e = suffixStats(id, b, s)
+    if e == nil then missing = true elseif e ~= "" then rs[b] = e end
+  end
+  if missing then
+    suffixWait[id] = suffixWait[id] or GetTime()
+    if GetTime() - suffixWait[id] < 5 then return nil, false end
+  end
+  suffixWait[id] = nil
+  return next(rs) and rs or nil, true
+end
+
 local function readItem(id)
   local name, link, quality, ilvl, reqLevel, _, _, _, loc, icon, _, classID, subID, bindType, _, setID = GetItemInfo(id)
   if not name then return nil end
   local stats = GetItemStats and GetItemStats(link) or {}
   local s = {}
   for k, v in pairs(stats) do if KEYS[k] and type(v) == "number" then s[k] = v end end
+  local rs, ready = readSuffixes(id, s)
+  if not ready then return nil end
   local hasSet = type(setID) == "number" and setID > 0
   local speed, classes, setName, bonuses = tooltipFacts(id, classID == 2, hasSet)
   if hasSet and bonuses and db and not db.sets[setID] then db.sets[setID] = { n = setName or ("Set " .. setID), b = bonuses } end
   return { n = name, q = quality, il = ilvl, rl = reqLevel, loc = loc, ic = icon, c = classID, sc = subID, b = bindType,
-           s = s, sp = speed, cl = classes, set = hasSet and setID or nil }
+           s = s, sp = speed, cl = classes, set = hasSet and setID or nil, rs = rs }
+end
+
+-- [plain item's record] = its saved suffix stats, read once into one list:
+-- { bonusID, number of stats, statKey, value, statKey, value, ..., next bonusID, ... }
+local decoded = setmetatable({}, { __mode = "k" })
+local function suffixDiffs(rec)
+  local t = decoded[rec]
+  if t then return t end
+  t = {}
+  for b, enc in pairs(rec.rs or {}) do
+    local at = #t + 2
+    t[#t + 1] = b; t[#t + 1] = 0
+    for i, n in enc:gmatch("(%d+)=(%-?[%d%.]+)") do
+      local k = STAT_ORDER[tonumber(i)]
+      if k then t[#t + 1] = k; t[#t + 1] = tonumber(n); t[at] = t[at] + 1 end
+    end
+  end
+  decoded[rec] = t
+  return t
+end
+-- the best suffix of a random suffix item for these weights: its key and score (the plain item when none beats it).
+-- A suffix's score = the plain item's + what its stats change.
+-- only = { [key] = ... }: these suffixes only (the ones on the auction house)
+function BF.BestSuffix(W, rec, id, slot, plainScore, only)
+  local isWand = rec.c == 2 and rec.sc == 19
+  local key, best, s = id, only and -1 or plainScore, rec.s or {}
+  local t, i = suffixDiffs(rec), 1
+  while i <= #t do
+    local b, n = t[i], t[i + 1]
+    if not only or only[b * SUFFIX_KEY + id] then
+      local sc, dps = plainScore, false
+      for j = i + 2, i + 2 * n, 2 do
+        local k = t[j]
+        if KEYS[k] == "dps" then dps = true end
+        sc = sc + statValue(W, k, t[j + 1], slot, isWand) - statValue(W, k, s[k], slot, isWand)
+      end
+      if dps then local r = BF.Rec(b * SUFFIX_KEY + id); sc = r and BF.Score(W, r.s, slot, r) or 0 end
+      if sc > best then key, best = b * SUFFIX_KEY + id, sc end
+    end
+    i = i + 2 + 2 * n
+  end
+  return key, best
+end
+
+-- the record of a key: the saved one, or for a suffix the plain item's with that suffix's stats and name
+local varCache = setmetatable({}, { __mode = "v" })
+function BF.Rec(key)
+  if not key or not db then return nil end
+  if key < SUFFIX_KEY then return db.items[key] end
+  local id, b = key % SUFFIX_KEY, math.floor(key / SUFFIX_KEY)
+  local base = db.items[id]
+  if not base then return nil end
+  local v = varCache[key]
+  if v and v.base == base then return v end
+  base.rs = base.rs or {}
+  if not base.rs[b] then   -- not read during the scan (an item you have, say): ask now
+    local can = false
+    local grp = BF.RANDOM and BF.RANDOM[id] and BF.SUFFIX_GROUP[BF.RANDOM[id]]
+    for _, x in ipairs(grp or {}) do if x == b then can = true; break end end
+    if not can then return nil end
+    local e = suffixStats(id, b, base.s or {})
+    if e == nil then return nil end
+    base.rs[b] = e ~= "" and e or "0=0"
+    decoded[base] = nil
+  end
+  local s = {}
+  for k, val in pairs(base.s or {}) do s[k] = val end
+  for i, n in base.rs[b]:gmatch("(%d+)=(%-?[%d%.]+)") do
+    local k = STAT_ORDER[tonumber(i)]
+    if k then s[k] = tonumber(n) end
+  end
+  v = setmetatable({ s = s, n = base.n .. " " .. (BF.SUFFIX_NAME[b] or ""), base = base, key = key }, { __index = base })
+  varCache[key] = v
+  return v
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -487,9 +644,11 @@ end
 function BF.BuildCandidates(onDone)
   local cls = BF.ViewClass()
   if candidatesBy[cls] then candidates = candidatesBy[cls]; onDone(#candidates, candidates); return end
-  local ids = {}
-  for _, list in ipairs({ BF.SRC or {}, BF.OLD or {}, BF.UNKNOWN or {} }) do
-    for id in pairs(list) do ids[#ids + 1] = id end
+  local ids, seen = {}, {}
+  local ah = {}
+  for key in pairs(BF.AHIndex()) do ah[key % SUFFIX_KEY] = true end   -- seen on the auction house
+  for _, list in ipairs({ BF.SRC or {}, BF.OLD or {}, BF.UNKNOWN or {}, ah }) do
+    for id in pairs(list) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
   end
   table.sort(ids)
   local list = {}
@@ -614,11 +773,87 @@ function BF.RaidsOpen()
 end
 local CAT = { q = "quest", c = "crafted", r = "rep", s = "rep", d = "dungeon", l = "bislist", R = "raid", v = "vendor", p = "pvp" }
 
+---------------------------------------------------------------------------------------------------------------------
+-- The auction house: gear Auctionator saw in its scans (its price database), with the last price. An item with a random
+-- suffix counts with that suffix only.
+---------------------------------------------------------------------------------------------------------------------
+local AH_DAYS = 7    -- seen in a scan this many days ago or less
+local AH_EPOCH = time({ year = 2020, month = 1, day = 1, hour = 0 })   -- Auctionator counts days from here
+local ahIndex     -- [key] = copper; read once, again after the auction house was open
+local NO_AH = {}
+
+local function suffixByName(id, name)
+  local grp = name and BF.RANDOM and BF.RANDOM[id] and BF.SUFFIX_GROUP[BF.RANDOM[id]]
+  for _, b in ipairs(grp or {}) do
+    if BF.SUFFIX_NAME[b] == name then return b * SUFFIX_KEY + id end
+  end
+end
+
+function BF.AHIndex()
+  if ahIndex then return ahIndex end
+  local adb = Auctionator and Auctionator.Database and Auctionator.Database.db
+  if type(adb) ~= "table" then return NO_AH end
+  local labels = Auctionator.Utilities and Auctionator.Utilities.SuffixLabels or {}
+  local today = math.floor((time() - AH_EPOCH) / 86400)
+  ahIndex = {}
+  wipe(srcCache); wipe(candidatesBy)   -- lists made before Auctionator was ready
+  for k, e in pairs(adb) do
+    if type(k) == "string" and type(e) == "table" and type(e.m) == "number" and e.m > 0 then
+      local id, label = k:match("^(%d+)$"), nil
+      if not id then
+        local idx
+        id, idx = k:match("^gr:(%d+):(%d+)$")
+        label = idx and labels[tonumber(idx)]
+      end
+      id = tonumber(id)
+      local loc, _, classID
+      if id then loc, _, classID = select(4, GetItemInfoInstant(id)) end
+      if loc and (classID == 2 or classID == 4) then
+        local last = 0   -- the last day it was on sale: a = how many each day (l, the day's low, is not kept every day)
+        for n = 1, 3 do
+          local days = (n == 1 and e.a) or (n == 2 and e.h) or e.l
+          if type(days) == "table" then
+            for d in pairs(days) do d = tonumber(d); if d and d > last then last = d end end
+          end
+        end
+        if today - last <= AH_DAYS then
+          local key = id
+          if BF.RANDOM and BF.RANDOM[id] then key = suffixByName(id, label) end   -- the plain key of a suffix item: any suffix
+          if key then ahIndex[key] = e.m end
+        end
+      end
+    end
+  end
+  return ahIndex
+end
+
+-- every coin: 147g 11s 88c
+function BF.Money(c)
+  local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local out = {}
+  if g > 0 then out[#out + 1] = g .. "g" end
+  if s > 0 then out[#out + 1] = s .. "s" end
+  if k > 0 or #out == 0 then out[#out + 1] = k .. "c" end
+  return table.concat(out, " ")
+end
+
+-- the auction house was open: read Auctionator's prices again when the window draws next
+local ahEv = CreateFrame("Frame")
+ahEv:RegisterEvent("AUCTION_HOUSE_CLOSED")
+ahEv:SetScript("OnEvent", function()
+  if not ahIndex then return end
+  ahIndex = nil
+  wipe(srcCache); wipe(candidatesBy)
+  BF.dataVersion = BF.dataVersion + 1
+end)
+
 -- { cats = { dungeon = true, ... }, text = "...", other = only the other faction can get it, closed = raid not open yet,
 -- groups = { { key = "Dungeon: X", what = "Boss" }, ... } for the plan }
-function BF.Source(id, rec)
-  local s = srcCache[id]
+function BF.Source(key, rec)
+  local s = srcCache[key]
   if s then return s end
+  local id = key % SUFFIX_KEY
+  if id ~= key then rec = db.items[id] end
   s = { cats = {}, groups = {} }
   local texts = {}
   local mySide = myFactionNow() == "Alliance" and "A" or "H"
@@ -640,9 +875,12 @@ function BF.Source(id, rec)
       end
     end
   end
+  local price = BF.AHIndex()[key]
   if mine == 0 and other == 0 and closed == 0 then
     local old = BF.OLD and BF.OLD[id]
-    if old then
+    if price then
+      if old then texts[1] = old end
+    elseif old then
       s.cats.classic = true; texts[1] = old
       s.groups[1] = { key = "world", label = "World drops and chests", what = old }
     else
@@ -650,11 +888,18 @@ function BF.Source(id, rec)
       s.groups[1] = { key = "unknown", label = "Source not known yet", what = "" }
     end
   end
-  if rec and rec.b == 2 and mine > 0 then texts[#texts + 1] = "Bind on Equip" end
+  local said = table.concat(texts, " "):find("Bind on Equip", 1, true)
+  if rec and rec.b == 2 and mine > 0 and not said then texts[#texts + 1] = "Bind on Equip" end
   if mine == 0 and closed > 0 then s.closed = true; texts = { "Raid not open yet" } end
-  s.other = other > 0 and mine == 0
+  if price and not s.closed then
+    s.cats.ah = true
+    texts[#texts + 1] = "Auction house: " .. BF.Money(price)
+    local g = { key = "ah", label = "Buy on the auction house", what = BF.Money(price) }
+    if mine == 0 then table.insert(s.groups, 1, g) else s.groups[#s.groups + 1] = g end
+  end
+  s.other = other > 0 and mine == 0 and not price
   s.text = table.concat(texts, "  |  ")
-  srcCache[id] = s
+  srcCache[key] = s
   return s
 end
 
@@ -789,9 +1034,10 @@ end
 local function wornScore(W, inv, slotForScore)
   local link = GetInventoryItemLink("player", inv)
   if not link then return 0, nil end
-  local id = GetInventoryItemID("player", inv)
+  local id = BF.KeyFromLink(link) or GetInventoryItemID("player", inv)
   local stats = GetItemStats(link) or {}
-  local rec = db.items[id] or { c = select(6, GetItemInfoInstant(id)), sc = select(7, GetItemInfoInstant(id)) }
+  local base = id % SUFFIX_KEY
+  local rec = db.items[base] or { c = select(6, GetItemInfoInstant(base)), sc = select(7, GetItemInfoInstant(base)) }
   return BF.Score(W, stats, slotForScore or inv, rec), id
 end
 
@@ -799,9 +1045,10 @@ local function equippedValue(W, slotDef)
   local function one(inv)
     local link = GetInventoryItemLink("player", inv)
     if not link then return 0, nil end
-    local id = GetInventoryItemID("player", inv)
+    local id = BF.KeyFromLink(link) or GetInventoryItemID("player", inv)
     local stats = GetItemStats(link) or {}
-    local rec = db.items[id] or { c = select(6, GetItemInfoInstant(id)), sc = select(7, GetItemInfoInstant(id)) }
+    local base = id % SUFFIX_KEY
+    local rec = db.items[base] or { c = select(6, GetItemInfoInstant(base)), sc = select(7, GetItemInfoInstant(base)) }
     return BF.Score(W, stats, slotDef.score or inv, rec), id
   end
   if slotDef.pair then
@@ -809,7 +1056,7 @@ local function equippedValue(W, slotDef)
     return math.min(a, b), { ia, ib }
   elseif slotDef.both then
     local a, ia = one(16); local b, ib = one(17)
-    local _, _, _, loc = ia and GetItemInfoInstant(ia)
+    local loc = ia and select(4, GetItemInfoInstant(ia % SUFFIX_KEY))
     if loc == "INVTYPE_2HWEAPON" then return a, { ia } end
     return a + b, { ia, ib }
   end
@@ -839,12 +1086,16 @@ function BF.Rank(mode, specIndex)
     local rec = db.items[id]
     if rec and usable(cls, level, mode, rec) then
       local src = BF.Source(id, rec)
-      if passesFilters(src) then
+      -- a random suffix item that is not shown for its source: its suffixes seen on the auction house
+      local only = rec.rs and cdb.filters.ah and not passesFilters(src) and BF.AHIndex() or nil
+      if passesFilters(src) or only then
         for _, sd in ipairs(BF.SLOTS) do
           local fits = sd.locs[rec.loc] or (sd.key == "OFFHAND" and dw and rec.loc == "INVTYPE_WEAPON")
           if fits and not (sd.key == "OFFHAND" and rec.loc == "INVTYPE_SHIELD" and not SHIELD[cls]) then
-            local sc = BF.Score(W, rec.s, sd.score or sd.inv[1], rec)
-            BF.lastAll[sd.key][id] = sc
+            local slot = sd.score or sd.inv[1]
+            local key, sc = id, BF.Score(W, rec.s, slot, rec)
+            if rec.rs then key, sc = BF.BestSuffix(W, rec, id, slot, sc, only) end   -- its best suffix for this talent tree
+            if only and key == id then sc = 0 else BF.lastAll[sd.key][key] = sc end   -- none on the auction house
             if sc > 0 then
               local top = results[sd.key].top
               -- one entry per item name (some items exist twice)
@@ -855,7 +1106,7 @@ function BF.Rank(mode, specIndex)
                 local pos = #top + 1
                 for i = 1, #top do if sc > top[i].score then pos = i; break end end
                 if pos <= BF.TopN() then
-                  table.insert(top, pos, { id = id, score = sc, name = rec.n })
+                  table.insert(top, pos, { id = key, score = sc, name = rec.n })
                   if #top > BF.TopN() then top[#top] = nil end
                 end
               end
@@ -865,7 +1116,7 @@ function BF.Rank(mode, specIndex)
       end
     end
   end
-  BF.lastRank, BF.lastRankSpec, BF.lastRankClass = results, specName, cls   -- for the API (API.lua)
+  BF.lastRank, BF.lastRankSpec, BF.lastRankClass, BF.lastW = results, specName, cls, W  -- for the API (API.lua)
   BF.lastSets = evaluateSets(W, BF.lastAll)
   BF.inBestSet = {}
   for _, st in ipairs(BF.lastSets) do
@@ -912,7 +1163,8 @@ function BF.PickCount(specName)
   return n
 end
 
-local function owned(id)
+local function owned(id, have)
+  if id >= SUFFIX_KEY then return have[id] ~= nil end   -- the same item with another suffix does not count
   local count = 0
   local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
   if fn then local ok, c = pcall(fn, id, true); if ok and type(c) == "number" then count = c end end
@@ -926,6 +1178,7 @@ function BF.Plan(mode, specIndex)
   local W, specName = BF.Weights(specIndex, mode)
   local picks = pickTable(specName)
   local items, done = {}, {}
+  local have   -- your items by key, read when a pick has a suffix
   for slotKey, list in pairs(picks) do
     local sd = SLOT_BY_KEY[slotKey]
     if sd then
@@ -936,20 +1189,21 @@ function BF.Plan(mode, specIndex)
         worn = { math.min(a, b), math.max(a, b) }
       elseif sd.both then
         local a, ia = wornScore(W, 16, 16); local b = wornScore(W, 17, 17)
-        local _, _, _, loc = ia and GetItemInfoInstant(ia)
+        local loc = ia and select(4, GetItemInfoInstant(ia % SUFFIX_KEY))
         worn = { (loc == "INVTYPE_2HWEAPON") and a or (a + b) }
       else
         worn = { (wornScore(W, sd.inv[1], sd.score)) }
       end
       local scored = {}
       for _, id in ipairs(list) do
-        local rec = db.items[id]
+        local rec = BF.Rec(id)
         local sc = rec and BF.Score(W, rec.s, sd.score or sd.inv[1], rec) or 0
         scored[#scored + 1] = { id = id, score = sc }
       end
       table.sort(scored, function(x, y) return x.score > y.score end)
       for i, p in ipairs(scored) do
-        if owned(p.id) then done[#done + 1] = p.id
+        if p.id >= SUFFIX_KEY then have = have or BF.OwnedItems() end
+        if owned(p.id, have) then done[#done + 1] = p.id
         else
           local base = worn[i] or worn[#worn] or 0
           items[#items + 1] = { id = p.id, slotKey = slotKey, gain = p.score - base, score = p.score, choice = i, of = #scored }
@@ -960,7 +1214,7 @@ function BF.Plan(mode, specIndex)
   -- group into steps
   local steps, byKey = {}, {}
   for _, it in ipairs(items) do
-    local rec = db.items[it.id]
+    local rec = BF.Rec(it.id)
     local src = BF.Source(it.id, rec)
     local g = src.groups[1] or { key = "unknown", label = "Source not known yet", what = "" }
     local key, label = g.key, g.label
@@ -1010,17 +1264,24 @@ function BF.HasOrder(specName) return cdb.planOrder and cdb.planOrder[specName] 
 function BF.Explain(q)
   local out = {}
   local function add(t) out[#out + 1] = t end
-  local id = tonumber(q) or tonumber((q or ""):match("item:(%d+)"))
-  if not id and q and q ~= "" then
-    local lq = q:lower()
-    for iid, rec in pairs(db.items) do if rec.n and rec.n:lower() == lq then id = iid; break end end
-    if not id then
-      for iid, rec in pairs(db.items) do if rec.n and rec.n:lower():find(lq, 1, true) then id = iid; break end end
+  local key = tonumber(q) or BF.KeyFromLink(q)
+  if not key and q and q ~= "" then
+    local lq, suffix = q:lower(), nil
+    for _, sfx in pairs(BF.SUFFIX_NAME or {}) do   -- "Bandit Cinch of the Monkey": the item, then the suffix
+      local cut = " " .. sfx:lower()
+      if #lq > #cut and lq:sub(-#cut) == cut then lq, suffix = lq:sub(1, -#cut - 1), sfx; break end
     end
+    for iid, rec in pairs(db.items) do if rec.n and rec.n:lower() == lq then key = iid; break end end
+    if not key then
+      for iid, rec in pairs(db.items) do if rec.n and rec.n:lower():find(lq, 1, true) then key = iid; break end end
+    end
+    if key and suffix then key = suffixByName(key, suffix) or key end
   end
-  if not id then return { "No item found for \"" .. tostring(q) .. "\". Try its item ID, or shift-click the item." } end
+  if not key then return { "No item found for \"" .. tostring(q) .. "\". Try its item ID, or shift-click the item." } end
+  local id = key % SUFFIX_KEY
   local rec = db.items[id]
-  add("|cffffd100" .. (rec and rec.n or ("Item " .. id)) .. "|r (" .. id .. ")")
+  local shown = BF.Rec(key) or rec
+  add("|cffffd100" .. (shown and shown.n or ("Item " .. id)) .. "|r (" .. id .. ")")
   local isCand = false
   for _, c in ipairs(candidates or {}) do if c == id then isCand = true; break end end
   if not candidates then add("Open the window (/bis) first.")
@@ -1041,14 +1302,44 @@ function BF.Explain(q)
   local mode = cdb.mode
   local ok, why = usable(BF.ViewClass(), UnitLevel("player") or 1, mode, rec)
   add("- Can use it (" .. (mode == "endgame" and "Endgame" or "Now") .. "): " .. (ok and "yes" or ("no, " .. why)))
-  local src = BF.Source(id, rec)
+  local src = BF.Source(key, rec)
   add("- Source: " .. (src.text ~= "" and src.text or "?"))
   local pass, pwhy = passesFilters(src)
-  add("- Shown: " .. (pass and "yes" or ("no, " .. pwhy)))
+  local pass2
+  if not pass and rec.rs and cdb.filters.ah then
+    for k in pairs(BF.AHIndex()) do
+      if k % SUFFIX_KEY == id and k ~= id then pass, pass2 = true, "yes, the suffixes on the auction house"; break end
+    end
+  end
+  add("- Shown: " .. (pass2 or (pass and "yes") or ("no, " .. pwhy)))
   local stats = {}
-  for k, v in pairs(rec.s or {}) do stats[#stats + 1] = (KEYS[k] or k) .. " " .. v end
+  for k, v in pairs(shown.s or {}) do stats[#stats + 1] = (KEYS[k] or k) .. " " .. v end
   table.sort(stats)
   add("- Stats: " .. (#stats > 0 and table.concat(stats, ", ") or "none"))
+  if BF.RANDOM and BF.RANDOM[id] then
+    local n = 0
+    for _ in pairs(rec.rs or {}) do n = n + 1 end
+    add("- Random suffix: " .. n .. " read from the game, of " .. #BF.SUFFIX_GROUP[BF.RANDOM[id]])
+    local onAH = {}
+    for _, b in ipairs(BF.SUFFIX_GROUP[BF.RANDOM[id]]) do
+      local price = BF.AHIndex()[b * SUFFIX_KEY + id]
+      if price then onAH[#onAH + 1] = (BF.SUFFIX_NAME[b] or b) .. " " .. BF.Money(price) end
+    end
+    if #onAH > 0 then add("  Auction house: " .. table.concat(onAH, ", ")) end
+    if BF.lastW and n > 0 then
+      local ranged = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
+      local slot = (rec.loc == "INVTYPE_WEAPONOFFHAND" and 17) or (ranged[rec.loc] and 18) or (rec.c == 2 and 16) or nil
+      local list = {}
+      for b in pairs(rec.rs) do
+        local v = BF.Rec(b * SUFFIX_KEY + id)
+        if v then list[#list + 1] = { BF.SUFFIX_NAME[b] or b, BF.Score(BF.lastW, v.s, slot, v) } end
+      end
+      table.sort(list, function(a, b) return a[2] > b[2] end)
+      local best = {}
+      for i = 1, math.min(5, #list) do best[i] = string.format("%s %.1f", list[i][1], list[i][2]) end
+      add("  Best for " .. (BF.lastRankSpec or "?") .. ": " .. table.concat(best, ", "))
+    end
+  end
   if rec.set then
     local info = db.sets[rec.set]
     add("- Set: " .. (info and info.n or ("set " .. rec.set)))
@@ -1061,11 +1352,13 @@ function BF.Explain(q)
   end
   if ok and pass and BF.lastAll then
     for _, sd in ipairs(BF.SLOTS) do
-      local sc = BF.lastAll[sd.key] and BF.lastAll[sd.key][id]
+      local all, mine, sc = BF.lastAll[sd.key] or {}, nil, nil
+      for k, v in pairs(all) do if k % SUFFIX_KEY == id then mine, sc = k, v end end   -- the item, or its best suffix
       if sc then
         local better = 0
-        for oid, osc in pairs(BF.lastAll[sd.key]) do if osc > sc and oid ~= id then better = better + 1 end end
-        add(string.format("- %s: score %.1f, place %d", sd.name, sc, better + 1))
+        for oid, osc in pairs(all) do if osc > sc and oid ~= mine then better = better + 1 end end
+        local sfx = mine >= SUFFIX_KEY and (" (" .. (BF.SUFFIX_NAME[math.floor(mine / SUFFIX_KEY)] or "?") .. ")") or ""
+        add(string.format("- %s%s: score %.1f, place %d", sd.name, sfx, sc, better + 1))
       end
     end
   end

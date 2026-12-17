@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0
+
+- Raid loot from Hyjal Summit and Barrow Deeps, and more from Onyxia's Lair.
+- Forever Tier 1 sets: where each token drops, and the quest for it from Loren Ravenlock in Mount Hyjal.
+- New dungeon loot for every dungeon, with many more boss and trash drops.
+- Random suffix items ("of the Monkey") are scored with their best suffix for your talent tree, and the list shows
+  that suffix. Random suffix Bind on Equip items are listed as world drops.
+- With Auctionator: gear seen in your auction house scans of the last 7 days is a source of its own, with its last
+  price ("Auction house" in Sources). A random suffix item counts with the suffix that was on sale.
+- Items with a suffix that you wear or have in your bags and bank count with their own stats in the gear planner.
+- More PvP gear, reputation rewards, class quest rewards and Forever world drops from rare monsters.
+- Stat weights from Geared Forever 1.5.
+- `/bis check` lists the best suffixes of a random suffix item.
+
 ## 1.4.0
 
 - With Tome of Forever (TOF) installed: right-click an item to open its page in TOF (where it drops, its chance, the

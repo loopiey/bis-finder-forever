@@ -16,11 +16,14 @@ Install it from **CurseForge**, or download `BiSFinder-x.y.z.zip` from the **Rel
 - **Now / Endgame:** the best items for your level, or for level 60.
 - **Where each item comes from:** dungeon, raid, quest, crafting, reputation, vendor or PvP. Only items that are in
   the game right now are shown.
+- **Random suffix items** ("of the Monkey"): scored with the best suffix for your talent tree.
 - **Set bonuses:** how many set pieces are worth wearing.
 - **Upgrade plan:** pick the items you want and *My plan* lists the steps to get them, biggest upgrade first.
   Move the steps around if you want to do them in another order.
 - **Gear planner:** swap items in and out and see your stats and score change. *Best from my items* finds the best
   set from what you have.
+- **With Auctionator:** gear seen in your auction house scans of the last 7 days shows its price and can be bought in
+  the plan.
 - **With Tome of Forever (TOF):** right-click an item to open it in TOF, shift-right-click to add it to TOF's
   Planner. TOF's item pages show where the item ranks for you.
 

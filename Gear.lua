@@ -34,14 +34,30 @@ ev:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("BANKFRAME_CLOSED")
 
-function BF.ItemRec(id)
-  if not id or id == 0 then return nil end
+local GetSlotLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+
+-- the record of an item key (with its suffix, see BF.KeyLink)
+function BF.ItemRec(key)
+  if not key or key == 0 then return nil end
+  local id = BF.BaseID(key)
   local rec = BF.db.items[id]
-  if rec then return rec end
-  rec = BF.ReadItem(id)
-  if rec then BF.db.items[id] = rec; return rec end
+  if not rec then
+    rec = BF.ReadItem(id)
+    if rec then BF.db.items[id] = rec end
+  end
+  if rec then return key == id and rec or BF.Rec(key) end
   waiting[id] = true
   if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+end
+
+-- the key of what is in a bag slot / worn
+local function slotKey(bag, slot)
+  local link = GetSlotLink and GetSlotLink(bag, slot)
+  return link and BF.KeyFromLink(link) or GetSlotItemID(bag, slot)
+end
+local function wornKey(inv)
+  local link = GetInventoryItemLink("player", inv)
+  return link and BF.KeyFromLink(link) or GetInventoryItemID("player", inv)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -55,7 +71,7 @@ local function readBank()
   for b = first, first + (NUM_BANKBAGSLOTS or 6) - 1 do bags[#bags + 1] = b end
   for _, bag in ipairs(bags) do
     for slot = 1, (GetNumSlots and GetNumSlots(bag) or 0) do
-      local id = GetSlotItemID(bag, slot)
+      local id = slotKey(bag, slot)
       if id then ids[#ids + 1] = id end
     end
   end
@@ -84,18 +100,18 @@ end)
 function BF.OwnedItems()
   local have = {}
   local function add(id) if id then have[id] = (have[id] or 0) + 1 end end
-  for inv = 1, 19 do if inv ~= 4 then add(GetInventoryItemID("player", inv)) end end
+  for inv = 1, 19 do if inv ~= 4 then add(wornKey(inv)) end end
   for bag = 0, (NUM_BAG_SLOTS or 4) do
-    for slot = 1, (GetNumSlots and GetNumSlots(bag) or 0) do add(GetSlotItemID(bag, slot)) end
+    for slot = 1, (GetNumSlots and GetNumSlots(bag) or 0) do add(slotKey(bag, slot)) end
   end
   for _, id in ipairs(BF.cdb.bank or {}) do add(id) end
   return have
 end
 
 function BF.WhereIs(id)
-  for inv = 1, 19 do if GetInventoryItemID("player", inv) == id then return "worn" end end
+  for inv = 1, 19 do if wornKey(inv) == id then return "worn" end end
   for bag = 0, (NUM_BAG_SLOTS or 4) do
-    for slot = 1, (GetNumSlots and GetNumSlots(bag) or 0) do if GetSlotItemID(bag, slot) == id then return "bags" end end
+    for slot = 1, (GetNumSlots and GetNumSlots(bag) or 0) do if slotKey(bag, slot) == id then return "bags" end end
   end
   for _, b in ipairs(BF.cdb.bank or {}) do if b == id then return "bank" end end
 end
@@ -120,7 +136,7 @@ function BF.FitsSlot(inv, rec)
 end
 local function isTwoHand(id)
   if not id then return false end
-  local _, _, _, loc = GetItemInfoInstant(id)
+  local _, _, _, loc = GetItemInfoInstant(BF.BaseID(id))
   return loc == "INVTYPE_2HWEAPON"
 end
 
@@ -136,7 +152,7 @@ function BF.GearWeights(mode) return (BF.Weights(BF.SpecIndex(), mode or BF.cdb.
 ---------------------------------------------------------------------------------------------------------------------
 function BF.WornGear()
   local g = {}
-  for _, gs in ipairs(BF.GEAR_SLOTS) do g[gs.inv] = GetInventoryItemID("player", gs.inv) end
+  for _, gs in ipairs(BF.GEAR_SLOTS) do g[gs.inv] = wornKey(gs.inv) end
   return g
 end
 

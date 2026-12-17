@@ -15,6 +15,7 @@ local CW = FRAME_W - X0 - 40            -- width of the list (follows the window
 local FILTERS = {
   { "dungeon", "Dungeons" }, { "raid", "Raids" }, { "quest", "Quests" }, { "rep", "Reputation & sets" },
   { "crafted", "Crafted" }, { "vendor", "Vendors & currency" }, { "bislist", "World drops" }, { "pvp", "PvP (honor)" },
+  { "ah", "Auction house" },
   { "classic", "Old drops (may be gone)" }, { "unknown", "Unknown source" },
 }
 
@@ -186,7 +187,7 @@ local function getRow(i)
   r:SetScript("OnEnter", function(self)
     if not self.id then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetItemByID(self.id)
+    if BF.SuffixOf(self.id) > 0 then GameTooltip:SetHyperlink(BF.KeyLink(self.id)) else GameTooltip:SetItemByID(self.id) end
     GameTooltip:AddLine(" ")
     if self.score then GameTooltip:AddLine("Score: " .. fmt(self.score), 0.2, 1, 0.6) end
     if self.slotKey then
@@ -209,9 +210,9 @@ local function getRow(i)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(self, mouse)
     if self.onClick and not IsModifierKeyDown() then self.onClick(self, mouse); return end
-    if self.id and mouse == "RightButton" and BF.TOFClick(self.id, IsShiftKeyDown()) then return end
+    if self.id and mouse == "RightButton" and BF.TOFClick(BF.BaseID(self.id), IsShiftKeyDown()) then return end
     if not self.id or mouse ~= "LeftButton" then return end
-    local _, link = (C_Item and C_Item.GetItemInfo or GetItemInfo)(self.id)
+    local _, link = (C_Item and C_Item.GetItemInfo or GetItemInfo)(BF.KeyLink(self.id))
     if not link then return end
     if IsModifiedClick("CHATLINK") then ChatEdit_InsertLink(link)
     elseif IsModifiedClick("DRESSUP") then DressUpItemLink(link)
@@ -369,7 +370,7 @@ local function drawSets()
       if folded then break end
       local names = {}
       for _, p in ipairs(st.k >= 2 and st.pieces or {}) do
-        local prec = BF.db.items[p.id]
+        local prec = BF.Rec(p.id)
         names[#names + 1] = prec and prec.n or "?"
       end
       local text
@@ -436,7 +437,7 @@ function BF.Draw()
       local folded = collapsed()[sd.key]
       local right = own and ("worn: " .. fmt(res.equipped)) or ""
       if folded and res.top[1] then
-        local brec = BF.db.items[res.top[1].id]
+        local brec = BF.Rec(res.top[1].id)
         right = "|cff999999best: " .. (brec and brec.n or "?") .. "|r" .. (right ~= "" and ("   " .. right) or "")
       end
       addBar(sd.name, right, sd.key)
@@ -444,7 +445,7 @@ function BF.Draw()
       local best = res.top[1] and res.top[1].score or 1
       for rank, t in ipairs(folded and {} or res.top) do
         local r = nextRow()
-        local rec = BF.db.items[t.id]
+        local rec = BF.Rec(t.id)
         local src = BF.Source(t.id, rec)
         r.id, r.score, r.srcText, r.slotKey = t.id, t.score, src.text, sd.key
         r.picked = own and BF.IsPicked(specName, sd.key, t.id)
@@ -511,8 +512,8 @@ function BF.DrawPlan(idx, specName)
   local steps, done = BF.Plan(BF.cdb.mode, idx)
   local function itemRow(id, info, sub, slotKey, dim, kind)
     local r = nextRow()
-    local rec = BF.db.items[id] or {}
-    r.id, r.score, r.srcText, r.slotKey, r.picked = id, nil, BF.Source(id, BF.db.items[id]).text, slotKey, true
+    local rec = BF.Rec(id) or {}
+    r.id, r.score, r.srcText, r.slotKey, r.picked = id, nil, BF.Source(id, BF.Rec(id)).text, slotKey, true
     fillRow(r, rec, 24, cursor.y, nil)
     r.icon:SetDesaturated(dim and true or false)
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[rec.q or 1]
@@ -522,8 +523,8 @@ function BF.DrawPlan(idx, specName)
     r.inPlan = true
     if slotKey then r.del:Show(); r.info:SetPoint("TOPRIGHT", -32, -4) end
     cursor.y = cursor.y - 38
-    if kind == "c" or kind == "q" then
-      for _, d in ipairs(BF.Details(id, kind)) do addLine("|cffaaaaaa" .. d .. "|r", 66, 2) end
+    if kind == "c" or kind == "q" or kind == "R" then
+      for _, d in ipairs(BF.Details(id, kind == "R" and "q" or kind)) do addLine("|cffaaaaaa" .. d .. "|r", 66, 2) end
       cursor.y = cursor.y - 2
     end
   end
@@ -610,7 +611,7 @@ function BF.DrawGear(idx)
     local w = BF.WhereIs(id)
     if w == "worn" then return "|cff33ff99worn|r" elseif w == "bags" then return "|cff33ff99in your bags|r"
     elseif w == "bank" then return "|cff33ff99in your bank|r" end
-    return "|cffff9933not yours yet|r  " .. BF.Source(id, BF.db.items[id]).text
+    return "|cffff9933not yours yet|r  " .. BF.Source(id, BF.Rec(id)).text
   end
   for _, gs in ipairs(BF.GEAR_SLOTS) do
     local inv, id = gs.inv, plan[gs.inv]
@@ -641,7 +642,7 @@ function BF.DrawGear(idx)
       for _, o in ipairs(opts) do
         if o.id ~= id then
           shown = shown + 1
-          local orec = BF.db.items[o.id]
+          local orec = BF.Rec(o.id)
           local r2 = nextRow()
           fillRow(r2, orec, 40, cursor.y, nil)
           r2.id = o.id

@@ -1,5 +1,6 @@
 -- BiSFinder's public API for other addons (Tome of Forever shows it on item pages). Global BiSFinderAPI, read-only.
--- version 1: Rank(itemID), PlanSlot(itemID). New functions keep the number; changed behavior raises it.
+-- version 1: Rank(itemID), PlanSlot(itemID) (an item with a random suffix counts under its item ID). New functions keep the
+-- number; changed behavior raises it.
 local ADDON, BF = ...
 
 local API = { version = 1 }
@@ -26,7 +27,7 @@ function API.Rank(itemID)
   for _, sd in ipairs(BF.SLOTS) do
     local res = BF.lastRank[sd.key]
     for i, e in ipairs(res and res.top or {}) do
-      if e.id == itemID then return i, sd.name, BF.lastRankSpec end
+      if BF.BaseID(e.id) == itemID then return i, sd.name, BF.lastRankSpec end
     end
   end
   return nil
@@ -38,7 +39,7 @@ function API.PlanSlot(itemID)
   if type(itemID) ~= "number" or not cdb or not cdb.picks then return nil end
   for slotKey, list in pairs(cdb.picks[ownSpecName()] or {}) do
     for _, id in ipairs(list) do
-      if id == itemID then return SLOT_NAME[slotKey] or slotKey end
+      if BF.BaseID(id) == itemID then return SLOT_NAME[slotKey] or slotKey end
     end
   end
   return nil

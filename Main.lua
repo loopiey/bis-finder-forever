@@ -23,7 +23,7 @@ SlashCmdList.BISFINDER = function(msg, ...)
   elseif msg:match("^try") then
     -- /bis try <item link, ID or name>: put it in the gear planner
     local raw = (original or ""):match("^%s*[Tt][Rr][Yy]%s+(.+)$") or ""
-    local id = tonumber(raw:match("item:(%d+)") or raw:match("^%s*(%d+)%s*$") or "")
+    local id = BF.KeyFromLink(raw) or tonumber(raw:match("^%s*(%d+)%s*$") or "")
     if not id and raw ~= "" then
       local GetInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
       id = GetInstant(raw)
